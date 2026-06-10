@@ -312,7 +312,483 @@ const DailyEnglishCoach = (() => {
     });
   }
 
+  async function postJSON(url, payload) {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+      throw new Error(data.error || `Request failed (${response.status})`);
+    }
+
+    return data;
+  }
+
+  async function fetchAIStatus() {
+    const response = await fetch("/api/health");
+    if (!response.ok) {
+      return { aiEnabled: false, model: null };
+    }
+
+    return response.json();
+  }
+
+  async function correctWritingWithAI(input) {
+    return postJSON("/api/correct", { text: input });
+  }
+
+  async function makeHigherLevelWithAI(input) {
+    return postJSON("/api/elevate", { text: input });
+  }
+
+  async function lookupVocabularyWithAI(word, context) {
+    return postJSON("/api/vocabulary", { word, context });
+  }
+
+  async function checkPronunciationWithAI(target, heard) {
+    return postJSON("/api/pronunciation-check", { target, heard });
+  }
+
+  async function transcribeRecordingWithAI(audioBase64, mimeType) {
+    return postJSON("/api/transcribe", { audio: audioBase64, mimeType });
+  }
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const result = String(reader.result || "");
+        const base64 = result.includes(",") ? result.split(",")[1] : result;
+        resolve(base64);
+      };
+      reader.onerror = () => reject(new Error("Could not read the audio recording."));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function getSupportedRecordingMimeType() {
+    if (typeof MediaRecorder === "undefined") {
+      return "";
+    }
+
+    const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"];
+    return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || "";
+  }
+
+  function escapeHtml(value) {
+    return String(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function normalizeWord(value) {
+    return String(value || "")
+      .toLowerCase()
+      .replace(/[^a-z']/g, "");
+  }
+
+  function renderElevatedDisplay(text, displayElement, hiddenTextarea) {
+    hiddenTextarea.value = text || "";
+
+    if (!text) {
+      displayElement.innerHTML =
+        '<p class="elevated-placeholder">Generate a higher-level version, then tap any word to study it.</p>';
+      return;
+    }
+
+    const tokens = text.match(/\w+|[^\w\s]|\s+/g) || [];
+    const html = tokens
+      .map((token) => {
+        const key = normalizeWord(token);
+        if (key) {
+          return `<button type="button" class="vocab-word" data-word="${escapeHtml(key)}">${escapeHtml(token)}</button>`;
+        }
+        return escapeHtml(token);
+      })
+      .join("");
+
+    displayElement.innerHTML = html;
+  }
+
+  function extractFallbackVocabulary(text) {
+    const common = new Set([
+      "about",
+      "after",
+      "again",
+      "also",
+      "because",
+      "before",
+      "could",
+      "daily",
+      "english",
+      "first",
+      "from",
+      "have",
+      "help",
+      "into",
+      "like",
+      "make",
+      "more",
+      "need",
+      "once",
+      "process",
+      "report",
+      "second",
+      "should",
+      "step",
+      "that",
+      "their",
+      "them",
+      "then",
+      "there",
+      "these",
+      "they",
+      "third",
+      "this",
+      "through",
+      "today",
+      "want",
+      "what",
+      "when",
+      "which",
+      "while",
+      "with",
+      "would",
+      "write",
+      "your",
+    ]);
+
+    return [...new Set(tokenize(text))]
+      .filter((word) => word.length > 6 && !common.has(word))
+      .slice(0, 6)
+      .map((word) => ({
+        word,
+        definition: "Tap with AI enabled to see an English definition.",
+        synonyms: [],
+        examples: [],
+      }));
+  }
+
+  function normalizeVocabularyItem(item, fallbackWord = "") {
+    const examples = Array.isArray(item.examples)
+      ? item.examples.filter(Boolean)
+      : item.example
+        ? [item.example]
+        : [];
+
+    const synonyms = Array.isArray(item.synonyms)
+      ? item.synonyms.filter(Boolean)
+      : [];
+
+    return {
+      word: item.word || fallbackWord,
+      definition: item.definition || "",
+      pronunciation: item.pronunciation || "",
+      synonyms: synonyms.slice(0, 3),
+      examples: examples.slice(0, 3),
+    };
+  }
+
+  function showVocabularyCard(cardElements, item) {
+    const normalized = normalizeVocabularyItem(item);
+
+    cardElements.word.textContent = normalized.word || "";
+    cardElements.panel.dataset.word = normalized.word || "";
+
+    if (normalized.pronunciation) {
+      cardElements.pronunciation.textContent = `Suggested pronunciation: ${normalized.pronunciation}`;
+    } else {
+      cardElements.pronunciation.textContent = "Suggested pronunciation: tap the button below to hear the word.";
+    }
+
+    cardElements.definition.textContent = normalized.definition || "";
+
+    if (normalized.synonyms.length) {
+      cardElements.synonyms.textContent = `Synonyms: ${normalized.synonyms.join(", ")}`;
+    } else {
+      cardElements.synonyms.textContent = "";
+    }
+
+    cardElements.examples.innerHTML = "";
+    normalized.examples.forEach((example) => {
+      const entry = document.createElement("li");
+      entry.textContent = example;
+      cardElements.examples.appendChild(entry);
+    });
+
+    cardElements.panel.hidden = false;
+  }
+
+  function hideVocabularyCard(cardElements) {
+    cardElements.panel.hidden = true;
+  }
+
+  function setPronunciationFeedback(feedbackElement, items) {
+    feedbackElement.innerHTML = "";
+    items.forEach((item) => {
+      const entry = document.createElement("li");
+      entry.textContent = item;
+      feedbackElement.appendChild(entry);
+    });
+  }
+
+  function buildLocalPronunciationFeedback(target, heard) {
+    const targetWords = tokenize(target);
+    const heardWords = new Set(tokenize(heard));
+    const missed = targetWords.filter((word) => !heardWords.has(word));
+
+    if (!heardWords.size) {
+      return {
+        score: 0,
+        summary: "No speech was detected. Try again in a quiet place, close to the microphone.",
+        feedback: ["Speak clearly and read the suggested text from the beginning."],
+      };
+    }
+
+    const score = Math.max(
+      0,
+      Math.round(((targetWords.length - missed.length) / Math.max(targetWords.length, 1)) * 100),
+    );
+
+    const feedback = missed.slice(0, 8).map((word) => {
+      return `${word}: this word was missing or unclear. Slow down and say each syllable clearly.`;
+    });
+
+    return {
+      score,
+      summary:
+        score >= 85
+          ? "Nice reading. A few words can still be sharper."
+          : "Good effort. Focus on the words listed below and read the sentence again.",
+      feedback: feedback.length
+        ? feedback
+        : ["Your reading matched most of the text. Read once more for smoother rhythm."],
+    };
+  }
+
+  function speakWithBrowser(text) {
+    if (!("speechSynthesis" in window)) {
+      throw new Error("Text-to-speech is not supported in this browser.");
+    }
+
+    return new Promise((resolve, reject) => {
+      const voices = window.speechSynthesis.getVoices();
+      const englishVoice =
+        voices.find((voice) => voice.lang === "en-US" && voice.localService) ||
+        voices.find((voice) => voice.lang.startsWith("en")) ||
+        voices[0] ||
+        null;
+
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.resume();
+
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = "en-US";
+      utterance.rate = 0.86;
+      if (englishVoice) {
+        utterance.voice = englishVoice;
+      }
+
+      utterance.onend = () => resolve();
+      utterance.onerror = (event) => {
+        reject(new Error(event.error || "Browser speech failed."));
+      };
+
+      window.setTimeout(() => {
+        window.speechSynthesis.speak(utterance);
+      }, 60);
+    });
+  }
+
+  let activeSpeechAudio = null;
+  let activeSpeechUrl = null;
+
+  function stopActiveSpeech() {
+    if (activeSpeechAudio) {
+      activeSpeechAudio.pause();
+      activeSpeechAudio = null;
+    }
+
+    if (activeSpeechUrl) {
+      URL.revokeObjectURL(activeSpeechUrl);
+      activeSpeechUrl = null;
+    }
+
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  }
+
+  async function playSpeechFromServer(text) {
+    stopActiveSpeech();
+
+    const response = await fetch("/api/speak", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(payload.error || `Could not load speech audio (${response.status}).`);
+    }
+
+    const blob = await response.blob();
+    if (!blob.size) {
+      throw new Error("Speech audio was empty.");
+    }
+
+    activeSpeechUrl = URL.createObjectURL(blob);
+    activeSpeechAudio = new Audio(activeSpeechUrl);
+
+    try {
+      await activeSpeechAudio.play();
+    } catch (error) {
+      stopActiveSpeech();
+      throw new Error("Could not play audio. Check your volume and browser sound settings.");
+    }
+  }
+
+  async function playSpeech(text) {
+    const cleaned = String(text || "").trim();
+    if (!cleaned) {
+      throw new Error("Nothing to speak.");
+    }
+
+    try {
+      const health = await fetch("/api/health");
+      if (health.ok) {
+        const status = await health.json();
+        if (status.aiEnabled) {
+          await playSpeechFromServer(cleaned);
+          return;
+        }
+      }
+    } catch (error) {
+      try {
+        await speakWithBrowser(cleaned);
+        return;
+      } catch (browserError) {
+        throw new Error(`${error.message} Browser speech also failed: ${browserError.message}`);
+      }
+    }
+
+    await speakWithBrowser(cleaned);
+  }
+
+  function speakText(text) {
+    return playSpeech(text);
+  }
+
+  function speakWord(word) {
+    return playSpeech(word);
+  }
+
+  async function applyElevatedResult(result, ui) {
+    const text = result.text || "";
+    const vocabulary =
+      Array.isArray(result.vocabulary) && result.vocabulary.length
+        ? result.vocabulary
+        : extractFallbackVocabulary(text);
+
+    ui.vocabulary = vocabulary.map((item) => normalizeVocabularyItem(item));
+    renderElevatedDisplay(text, ui.elevatedDisplay, ui.elevatedText);
+    hideVocabularyCard(ui.vocabCard);
+    ui.pronunciationStatus.textContent = "";
+    setPronunciationFeedback(ui.pronunciationFeedback, []);
+  }
+
+  function clearElevatedStudy(ui) {
+    ui.vocabulary = [];
+    renderElevatedDisplay("", ui.elevatedDisplay, ui.elevatedText);
+    hideVocabularyCard(ui.vocabCard);
+    ui.pronunciationStatus.textContent = "";
+    setPronunciationFeedback(ui.pronunciationFeedback, []);
+  }
+
+  async function checkRewriteWithAI(rewrite, model) {
+    return postJSON("/api/rewrite-check", { rewrite, model });
+  }
+
+  function setButtonLoading(button, isLoading, loadingLabel) {
+    if (!button.dataset.defaultLabel) {
+      button.dataset.defaultLabel = button.textContent;
+    }
+
+    button.disabled = isLoading;
+    button.classList.toggle("is-loading", isLoading);
+    button.textContent = isLoading ? loadingLabel : button.dataset.defaultLabel;
+  }
+
+  function setAIStatus(statusElement, status) {
+    if (!statusElement) {
+      return;
+    }
+
+    statusElement.classList.remove("ai-status--enabled", "ai-status--disabled");
+
+    if (status.aiEnabled) {
+      statusElement.textContent = `AI feedback enabled (${status.model}).`;
+      statusElement.classList.add("ai-status--enabled");
+      return;
+    }
+
+    statusElement.textContent =
+      "AI is off. Add OPENAI_API_KEY to .env and run npm start for AI corrections.";
+    statusElement.classList.add("ai-status--disabled");
+  }
+
+  const ACCESSIBILITY_STORAGE_KEY = "dailyEnglishCoach.accessibilityMode";
+
+  function isAccessibilityModeEnabled() {
+    return document.documentElement.classList.contains("accessibility-mode");
+  }
+
+  function setAccessibilityMode(enabled) {
+    document.documentElement.classList.toggle("accessibility-mode", enabled);
+
+    try {
+      localStorage.setItem(ACCESSIBILITY_STORAGE_KEY, enabled ? "on" : "off");
+    } catch (error) {
+      // Ignore storage errors in restricted browser modes.
+    }
+  }
+
+  function syncAccessibilityToggle(button) {
+    if (!button) {
+      return;
+    }
+
+    const enabled = isAccessibilityModeEnabled();
+    button.setAttribute("aria-pressed", enabled ? "true" : "false");
+    button.textContent = enabled ? "Accessibility mode: On" : "Accessibility mode";
+  }
+
+  function initAccessibilityMode(toggleButton) {
+    syncAccessibilityToggle(toggleButton);
+
+    toggleButton.addEventListener("click", () => {
+      const enabled = !isAccessibilityModeEnabled();
+      setAccessibilityMode(enabled);
+      syncAccessibilityToggle(toggleButton);
+    });
+  }
+
   function init() {
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.getVoices();
+      window.speechSynthesis.addEventListener("voiceschanged", () => {
+        window.speechSynthesis.getVoices();
+      });
+    }
+
     const originalText = document.querySelector("#originalText");
     const correctedText = document.querySelector("#correctedText");
     const elevatedText = document.querySelector("#elevatedText");
@@ -322,11 +798,350 @@ const DailyEnglishCoach = (() => {
     const matchScore = document.querySelector("#matchScore");
     const matchMeter = document.querySelector("#matchMeter");
     const rewriteAdvice = document.querySelector("#rewriteAdvice");
+    const aiStatus = document.querySelector("#aiStatus");
+    const accessibilityToggle = document.querySelector("#accessibilityToggle");
+    const elevatedDisplay = document.querySelector("#elevatedDisplay");
+    const vocabCard = {
+      panel: document.querySelector("#vocabCard"),
+      word: document.querySelector("#vocabWord"),
+      pronunciation: document.querySelector("#vocabPronunciation"),
+      hearButton: document.querySelector("#hearWordButton"),
+      definition: document.querySelector("#vocabDefinition"),
+      synonyms: document.querySelector("#vocabSynonyms"),
+      examples: document.querySelector("#vocabExamples"),
+      close: document.querySelector("#vocabCardClose"),
+    };
+    const hearTextButton = document.querySelector("#hearTextButton");
+    const readAloudButton = document.querySelector("#readAloudButton");
+    const stopReadAloudButton = document.querySelector("#stopReadAloudButton");
+    const pronunciationStatus = document.querySelector("#pronunciationStatus");
+    const pronunciationFeedback = document.querySelector("#pronunciationFeedback");
+    const studyUi = {
+      elevatedDisplay,
+      elevatedText,
+      vocabulary: [],
+      vocabCard,
+      pronunciationStatus,
+      pronunciationFeedback,
+    };
+
+    let mediaStream = null;
+    let mediaRecorder = null;
+    let audioChunks = [];
+    let recordingMimeType = "audio/webm";
+    let heardTranscript = "";
+    let isRecording = false;
+
+    renderElevatedDisplay("", elevatedDisplay, elevatedText);
+
+    initAccessibilityMode(accessibilityToggle);
+
+    vocabCard.close.addEventListener("click", () => {
+      hideVocabularyCard(vocabCard);
+    });
+
+    vocabCard.hearButton.addEventListener("click", async () => {
+      const word = vocabCard.panel.dataset.word || vocabCard.word.textContent;
+
+      try {
+        pronunciationStatus.textContent = `Playing pronunciation for "${word}"...`;
+        await speakWord(word);
+        pronunciationStatus.textContent = `Played pronunciation for "${word}".`;
+      } catch (error) {
+        pronunciationStatus.textContent = error.message;
+      }
+    });
+
+    elevatedDisplay.addEventListener("click", async (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || !target.classList.contains("vocab-word")) {
+        return;
+      }
+
+      const word = target.dataset.word || "";
+      const cached = studyUi.vocabulary.find((item) => normalizeWord(item.word) === normalizeWord(word));
+
+      if (cached && cached.definition && !cached.definition.startsWith("Tap with AI")) {
+        showVocabularyCard(vocabCard, cached);
+        return;
+      }
+
+      showVocabularyCard(vocabCard, {
+        word,
+        definition: "Looking up this word...",
+        synonyms: [],
+        examples: [],
+      });
+
+      try {
+        if (await getAIEnabled()) {
+          const result = await lookupVocabularyWithAI(word, elevatedText.value);
+          const item = normalizeVocabularyItem(result, word);
+          const cachedIndex = studyUi.vocabulary.findIndex(
+            (entry) => normalizeWord(entry.word) === normalizeWord(word),
+          );
+
+          if (cachedIndex >= 0) {
+            studyUi.vocabulary[cachedIndex] = item;
+          } else {
+            studyUi.vocabulary.push(item);
+          }
+
+          showVocabularyCard(vocabCard, item);
+          return;
+        }
+
+        showVocabularyCard(vocabCard, {
+          word,
+          definition: "Enable AI to see an English definition, synonyms, and examples for this word.",
+          synonyms: [],
+          examples: [],
+        });
+      } catch (error) {
+        showVocabularyCard(vocabCard, {
+          word,
+          definition: `Could not look up this word: ${error.message}`,
+          synonyms: [],
+          examples: [],
+        });
+      }
+    });
+
+    function getHeardTranscript() {
+      return heardTranscript.replace(/\s+/g, " ").trim();
+    }
+
+    async function finishPronunciationCheck() {
+      const target = elevatedText.value.trim();
+      const heard = getHeardTranscript();
+
+      if (!target) {
+        pronunciationStatus.textContent = "Generate a suggested version before reading aloud.";
+        return;
+      }
+
+      if (!heard) {
+        pronunciationStatus.textContent = "No speech was detected. Try again and speak clearly.";
+        setPronunciationFeedback(pronunciationFeedback, [
+          "Read the full suggested text aloud for at least a few seconds before tapping Stop & check.",
+          "Use Chrome or Edge, allow microphone access, and reduce background noise.",
+        ]);
+        return;
+      }
+
+      pronunciationStatus.textContent = "Checking pronunciation...";
+
+      try {
+        if (await getAIEnabled()) {
+          const result = await checkPronunciationWithAI(target, heard);
+          pronunciationStatus.textContent = `${result.score}% clear · ${result.summary || "Pronunciation feedback ready."}`;
+          setPronunciationFeedback(
+            pronunciationFeedback,
+            (result.feedback || []).map((item) => {
+              if (typeof item === "string") {
+                return item;
+              }
+              return `${item.word}: ${item.issue} ${item.tip}`.trim();
+            }),
+          );
+          return;
+        }
+
+        const fallback = buildLocalPronunciationFeedback(target, heard);
+        pronunciationStatus.textContent = `${fallback.score}% clear · ${fallback.summary}`;
+        setPronunciationFeedback(pronunciationFeedback, fallback.feedback);
+      } catch (error) {
+        const fallback = buildLocalPronunciationFeedback(target, heard);
+        pronunciationStatus.textContent = `${fallback.score}% clear · ${fallback.summary}`;
+        setPronunciationFeedback(pronunciationFeedback, [
+          `AI unavailable: ${error.message}`,
+          ...fallback.feedback,
+        ]);
+      }
+    }
+
+    function resetSpeechUi() {
+      isRecording = false;
+      readAloudButton.hidden = false;
+      stopReadAloudButton.hidden = true;
+      setButtonLoading(stopReadAloudButton, false, "Checking...");
+    }
+
+    function cleanupRecording() {
+      if (mediaRecorder && mediaRecorder.state !== "inactive") {
+        try {
+          mediaRecorder.stop();
+        } catch (error) {
+          // Ignore stop errors when the recorder already ended.
+        }
+      }
+
+      if (mediaStream) {
+        mediaStream.getTracks().forEach((track) => track.stop());
+        mediaStream = null;
+      }
+
+      mediaRecorder = null;
+      audioChunks = [];
+    }
+
+    async function startRecording() {
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+        throw new Error("Audio recording is not supported in this browser. Try Chrome or Edge.");
+      }
+
+      cleanupRecording();
+      mediaStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+        },
+      });
+
+      recordingMimeType = getSupportedRecordingMimeType();
+      mediaRecorder = recordingMimeType
+        ? new MediaRecorder(mediaStream, { mimeType: recordingMimeType })
+        : new MediaRecorder(mediaStream);
+      recordingMimeType = mediaRecorder.mimeType || recordingMimeType || "audio/webm";
+      audioChunks = [];
+
+      mediaRecorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          audioChunks.push(event.data);
+        }
+      };
+
+      mediaRecorder.start(250);
+      isRecording = true;
+    }
+
+    async function stopRecordingAndTranscribe() {
+      if (!mediaRecorder || mediaRecorder.state === "inactive") {
+        throw new Error("No recording in progress.");
+      }
+
+      const recorder = mediaRecorder;
+      const mimeType = recordingMimeType;
+
+      const blob = await new Promise((resolve, reject) => {
+        recorder.onstop = () => {
+          if (mediaStream) {
+            mediaStream.getTracks().forEach((track) => track.stop());
+            mediaStream = null;
+          }
+
+          const recorded = new Blob(audioChunks, { type: mimeType });
+          audioChunks = [];
+          mediaRecorder = null;
+
+          if (recorded.size < 1000) {
+            reject(new Error("Recording was too short. Read for at least a few seconds."));
+            return;
+          }
+
+          resolve(recorded);
+        };
+
+        recorder.onerror = () => {
+          reject(new Error("Recording failed. Try again."));
+        };
+
+        recorder.stop();
+      });
+
+      if (!(await getAIEnabled())) {
+        throw new Error("AI transcription requires OPENAI_API_KEY in .env.");
+      }
+
+      const audioBase64 = await blobToBase64(blob);
+      const result = await transcribeRecordingWithAI(audioBase64, mimeType);
+      return result.text || "";
+    }
+
+    hearTextButton.addEventListener("click", async () => {
+      const text = elevatedText.value.trim();
+
+      if (!text) {
+        pronunciationStatus.textContent = "Generate a suggested version before listening.";
+        return;
+      }
+
+      try {
+        pronunciationStatus.textContent = "Playing the suggested text...";
+        await speakText(text);
+        pronunciationStatus.textContent = "Played the suggested text. Now try reading it aloud.";
+      } catch (error) {
+        pronunciationStatus.textContent = error.message;
+      }
+    });
+
+    readAloudButton.addEventListener("click", async () => {
+      if (!elevatedText.value.trim()) {
+        pronunciationStatus.textContent = "Generate a suggested version before reading aloud.";
+        return;
+      }
+
+      try {
+        await startRecording();
+        heardTranscript = "";
+        readAloudButton.hidden = true;
+        stopReadAloudButton.hidden = false;
+        pronunciationStatus.textContent =
+          "Recording... read the suggested text aloud, then tap Stop & check.";
+        setPronunciationFeedback(pronunciationFeedback, [
+          "Speak clearly for at least a few seconds. Your reading will be transcribed with AI.",
+        ]);
+      } catch (error) {
+        cleanupRecording();
+        resetSpeechUi();
+        pronunciationStatus.textContent = error.message;
+        setPronunciationFeedback(pronunciationFeedback, [
+          "Allow microphone access for localhost in your browser settings, then try again.",
+        ]);
+      }
+    });
+
+    stopReadAloudButton.addEventListener("click", async () => {
+      if (!isRecording) {
+        return;
+      }
+
+      setButtonLoading(stopReadAloudButton, true, "Checking...");
+      pronunciationStatus.textContent = "Transcribing your reading...";
+      setPronunciationFeedback(pronunciationFeedback, []);
+
+      try {
+        heardTranscript = await stopRecordingAndTranscribe();
+        resetSpeechUi();
+        pronunciationStatus.textContent = `Heard: "${heardTranscript}"`;
+        await finishPronunciationCheck();
+      } catch (error) {
+        cleanupRecording();
+        resetSpeechUi();
+        pronunciationStatus.textContent = error.message;
+        setPronunciationFeedback(pronunciationFeedback, [
+          "Read the full suggested text aloud, wait a few seconds, then tap Stop & check again.",
+        ]);
+      }
+    });
+
+    async function getAIEnabled() {
+      try {
+        const status = await fetchAIStatus();
+        setAIStatus(aiStatus, status);
+        return Boolean(status.aiEnabled);
+      } catch {
+        setAIStatus(aiStatus, { aiEnabled: false, model: null });
+        return false;
+      }
+    }
+
+    getAIEnabled();
 
     document.querySelector("#sampleButton").addEventListener("click", () => {
       originalText.value = sampleText;
       correctedText.value = "";
-      elevatedText.value = "";
+      clearElevatedStudy(studyUi);
       rewriteText.value = "";
       rewriteCorrection.value = "";
       rewriteAdvice.textContent = "";
@@ -335,35 +1150,124 @@ const DailyEnglishCoach = (() => {
       setNotes(correctionNotes, ["Sample loaded. Now run the correction step."]);
     });
 
-    document.querySelector("#correctButton").addEventListener("click", () => {
-      const result = correctWriting(originalText.value);
-      correctedText.value = result.text;
-      setNotes(correctionNotes, result.notes);
+    document.querySelector("#correctButton").addEventListener("click", async () => {
+      const button = document.querySelector("#correctButton");
+      setButtonLoading(button, true, "Correcting...");
+
+      try {
+        if (await getAIEnabled()) {
+          const result = await correctWritingWithAI(originalText.value);
+          correctedText.value = result.text || "";
+          setNotes(correctionNotes, result.notes?.length ? result.notes : ["AI correction complete."]);
+          return;
+        }
+
+        const result = correctWriting(originalText.value);
+        correctedText.value = result.text;
+        setNotes(correctionNotes, result.notes);
+      } catch (error) {
+        const fallback = correctWriting(originalText.value);
+        correctedText.value = fallback.text;
+        setNotes(correctionNotes, [
+          `AI unavailable: ${error.message}. Used rule-based fallback.`,
+          ...fallback.notes,
+        ]);
+      } finally {
+        setButtonLoading(button, false, "Correcting...");
+      }
     });
 
-    document.querySelector("#elevateButton").addEventListener("click", () => {
+    document.querySelector("#elevateButton").addEventListener("click", async () => {
+      const button = document.querySelector("#elevateButton");
       const source = correctedText.value || originalText.value;
-      const result = correctWriting(source);
-      correctedText.value = result.text;
-      setNotes(correctionNotes, result.notes);
-      elevatedText.value = makeHigherLevel(result.text);
+      setButtonLoading(button, true, "Generating...");
+
+      try {
+        if (await getAIEnabled()) {
+          const corrected = await correctWritingWithAI(source);
+          correctedText.value = corrected.text || source;
+          setNotes(
+            correctionNotes,
+            corrected.notes?.length ? corrected.notes : ["AI correction complete."],
+          );
+          await applyElevatedResult(
+            await makeHigherLevelWithAI(corrected.text || source),
+            studyUi,
+          );
+          return;
+        }
+
+        const result = correctWriting(source);
+        correctedText.value = result.text;
+        setNotes(correctionNotes, result.notes);
+        await applyElevatedResult(
+          {
+            text: makeHigherLevel(result.text),
+            vocabulary: extractFallbackVocabulary(makeHigherLevel(result.text)),
+          },
+          studyUi,
+        );
+      } catch (error) {
+        const result = correctWriting(source);
+        correctedText.value = result.text;
+        setNotes(correctionNotes, [
+          `AI unavailable: ${error.message}. Used rule-based fallback.`,
+          ...result.notes,
+        ]);
+        await applyElevatedResult(
+          {
+            text: makeHigherLevel(result.text),
+            vocabulary: extractFallbackVocabulary(makeHigherLevel(result.text)),
+          },
+          studyUi,
+        );
+      } finally {
+        setButtonLoading(button, false, "Generating...");
+      }
     });
 
-    document.querySelector("#checkRewriteButton").addEventListener("click", () => {
+    document.querySelector("#checkRewriteButton").addEventListener("click", async () => {
+      const button = document.querySelector("#checkRewriteButton");
       const model = elevatedText.value || makeHigherLevel(correctedText.value || originalText.value);
       elevatedText.value = model;
+      setButtonLoading(button, true, "Checking...");
 
-      const corrected = correctWriting(rewriteText.value).text;
-      const similarity = calculateSimilarity(rewriteText.value, model);
+      try {
+        if (await getAIEnabled()) {
+          const result = await checkRewriteWithAI(rewriteText.value, model);
+          rewriteCorrection.value = result.corrected || "";
+          matchScore.textContent = `${result.percent}%`;
+          matchMeter.style.width = `${Math.min(result.percent, 100)}%`;
+          rewriteAdvice.textContent = result.advice || "";
+          return;
+        }
 
-      rewriteCorrection.value = corrected;
-      matchScore.textContent = `${similarity.percent}%`;
-      matchMeter.style.width = `${Math.min(similarity.percent, 100)}%`;
-      rewriteAdvice.textContent = buildRewriteAdvice(
-        rewriteText.value,
-        model,
-        corrected,
-      );
+        const corrected = correctWriting(rewriteText.value).text;
+        const similarity = calculateSimilarity(rewriteText.value, model);
+
+        rewriteCorrection.value = corrected;
+        matchScore.textContent = `${similarity.percent}%`;
+        matchMeter.style.width = `${Math.min(similarity.percent, 100)}%`;
+        rewriteAdvice.textContent = buildRewriteAdvice(
+          rewriteText.value,
+          model,
+          corrected,
+        );
+      } catch (error) {
+        const corrected = correctWriting(rewriteText.value).text;
+        const similarity = calculateSimilarity(rewriteText.value, model);
+
+        rewriteCorrection.value = corrected;
+        matchScore.textContent = `${similarity.percent}%`;
+        matchMeter.style.width = `${Math.min(similarity.percent, 100)}%`;
+        rewriteAdvice.textContent = `${error.message} Used rule-based fallback. ${buildRewriteAdvice(
+          rewriteText.value,
+          model,
+          corrected,
+        )}`;
+      } finally {
+        setButtonLoading(button, false, "Checking...");
+      }
     });
   }
 

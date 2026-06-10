@@ -5,12 +5,31 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Daily English Report Coach</title>
     <link rel="stylesheet" href="styles.css" />
+    <script>
+      try {
+        if (localStorage.getItem("dailyEnglishCoach.accessibilityMode") === "on") {
+          document.documentElement.classList.add("accessibility-mode");
+        }
+      } catch (error) {
+        // Ignore storage errors in restricted browser modes.
+      }
+    </script>
   </head>
   <body>
     <header class="hero">
       <nav class="nav" aria-label="Main navigation">
         <a class="brand" href="#">Daily English Report</a>
-        <a href="#workflow">Workflow</a>
+        <div class="nav-actions">
+          <button
+            id="accessibilityToggle"
+            type="button"
+            class="accessibility-toggle secondary-button"
+            aria-pressed="false"
+          >
+            Accessibility mode
+          </button>
+          <a href="#workflow">Workflow</a>
+        </div>
       </nav>
       <section class="hero-content">
         <p class="eyebrow">Three-step writing practice</p>
@@ -28,9 +47,11 @@
         <p class="eyebrow">Your daily loop</p>
         <h2 id="workflow-title">Correct, elevate, rewrite</h2>
         <p>
-          This page runs in your browser and gives practical writing feedback
-          for daily English practice.
+          This page uses AI to correct your writing, suggest a higher-level
+          version, and review your rewrite. If AI is unavailable, it falls back
+          to built-in rules.
         </p>
+        <p id="aiStatus" class="ai-status" aria-live="polite">Checking AI status...</p>
       </section>
 
       <section class="card step-card" aria-labelledby="step-one-title">
@@ -65,13 +86,53 @@
           <h3 id="step-two-title">Study a higher-level version</h3>
           <p>
             Generate a more interpretive version with stronger transitions,
-            richer vocabulary, and a reflective closing idea.
+            richer vocabulary, and a reflective closing idea. Tap any word for an
+            English definition, synonyms, and 2-3 examples. Tap Hear suggested
+            text to listen first, then Read aloud for a few seconds and tap Stop
+            &amp; check — AI will transcribe your speech and review pronunciation.
           </p>
           <button id="elevateButton" type="button">
             Suggest higher-level English
           </button>
-          <label for="elevatedText">Suggested version</label>
-          <textarea id="elevatedText" rows="8"></textarea>
+          <label for="elevatedDisplay">Suggested version</label>
+          <div
+            id="elevatedDisplay"
+            class="elevated-display"
+            aria-live="polite"
+            tabindex="0"
+          >
+            <p class="elevated-placeholder">
+              Generate a higher-level version, then tap any word to study it.
+            </p>
+          </div>
+          <textarea id="elevatedText" rows="8" hidden aria-hidden="true"></textarea>
+          <div id="vocabCard" class="vocab-card" hidden>
+            <button id="vocabCardClose" type="button" class="vocab-card-close" aria-label="Close">
+              ×
+            </button>
+            <p class="vocab-card-label">Vocabulary</p>
+            <strong id="vocabWord"></strong>
+            <p id="vocabPronunciation" class="vocab-pronunciation"></p>
+            <button id="hearWordButton" type="button" class="secondary-button">
+              Hear pronunciation
+            </button>
+            <p id="vocabDefinition"></p>
+            <p id="vocabSynonyms" class="vocab-synonyms"></p>
+            <ul id="vocabExamples" class="vocab-examples"></ul>
+          </div>
+          <div class="button-row">
+            <button id="hearTextButton" type="button" class="secondary-button">
+              Hear suggested text
+            </button>
+            <button id="readAloudButton" type="button" class="secondary-button">
+              Read aloud &amp; check pronunciation
+            </button>
+            <button id="stopReadAloudButton" type="button" class="secondary-button" hidden>
+              Stop &amp; check
+            </button>
+          </div>
+          <p id="pronunciationStatus" class="pronunciation-status" aria-live="polite"></p>
+          <ul id="pronunciationFeedback" class="notes pronunciation-feedback"></ul>
         </div>
       </section>
 
