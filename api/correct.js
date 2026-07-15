@@ -15,6 +15,7 @@ module.exports = async (request, response) => {
     sendJson(response, 200, {
       text: result.text || "",
       notes: Array.isArray(result.notes) ? result.notes : [],
+      changes: Array.isArray(result.changes) ? result.changes : [],
     });
   } catch (error) {
     handleApiError(response, error);

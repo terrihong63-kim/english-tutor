@@ -91,8 +91,9 @@ def correct_text(text: str) -> dict:
                 "You are an English writing coach for daily reports.",
                 "Correct grammar, spelling, punctuation, word choice, and awkward phrasing.",
                 "Preserve the writer's meaning and tone.",
-                'Return JSON: {"text":"corrected writing","notes":["short explanation of each major change"]}.',
-                "Keep notes concise, practical, and specific.",
+                'Return JSON: {"text":"corrected writing","notes":["short explanation of each major change"],"changes":[{"before":"original phrase","after":"corrected phrase","note":"short explanation"}]}.',
+                "Include one changes entry for each major edit, with before/after text copied exactly from the writing.",
+                "Keep notes and change explanations concise, practical, and specific.",
             ]
         ),
         text,
@@ -355,6 +356,7 @@ class CoachHandler(BaseHTTPRequestHandler):
                     {
                         "text": result.get("text", ""),
                         "notes": result.get("notes", []) if isinstance(result.get("notes"), list) else [],
+                        "changes": result.get("changes", []) if isinstance(result.get("changes"), list) else [],
                     },
                 )
                 return

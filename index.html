@@ -57,6 +57,11 @@
       <section class="card step-card" aria-labelledby="step-one-title">
         <div class="step-number">1</div>
         <div class="step-content">
+          <div class="print-only print-step-one-header" aria-hidden="true">
+            <p class="print-brand">Daily English Report Coach</p>
+            <h1>Step 1: Writing &amp; corrections</h1>
+            <p class="print-date" id="printStepOneDate"></p>
+          </div>
           <h3 id="step-one-title">Write your daily report</h3>
           <p>
             Paste or type your English writing. The coach will clean up common
@@ -68,14 +73,32 @@
             rows="8"
             placeholder="Example: Today I want to explain what I learned and what I need to improve..."
           ></textarea>
+          <div
+            id="printOriginalText"
+            class="print-only print-text-block"
+            aria-hidden="true"
+          ></div>
           <div class="button-row">
             <button id="sampleButton" type="button" class="secondary-button">
               Use sample
             </button>
             <button id="correctButton" type="button">Correct my writing</button>
+            <button id="printStepOneButton" type="button" class="secondary-button">
+              Print this section
+            </button>
           </div>
-          <label for="correctedText">Corrected version</label>
-          <textarea id="correctedText" rows="8"></textarea>
+          <label for="correctedDisplay">Corrected version</label>
+          <div
+            id="correctedDisplay"
+            class="corrected-display"
+            aria-live="polite"
+            tabindex="0"
+          >
+            <p class="elevated-placeholder">
+              Corrected writing will appear here with fixes underlined.
+            </p>
+          </div>
+          <textarea id="correctedText" hidden aria-hidden="true"></textarea>
           <ul id="correctionNotes" class="notes" aria-live="polite"></ul>
         </div>
       </section>

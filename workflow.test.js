@@ -41,3 +41,33 @@ test("buildRewriteAdvice suggests another rewrite when the text is incomplete", 
   assert.match(advice, /Rewrite once more|Good start/);
   assert.match(advice, /Try using these model words/);
 });
+
+test("markCorrections underlines changed words in the corrected text", () => {
+  const html = coach.markCorrections(
+    "I want build website",
+    "I want to build a website",
+  );
+
+  assert.match(html, /I want /);
+  assert.match(html, /<mark class="correction-fix"[^>]*>to<\/mark>/);
+  assert.match(html, /<mark class="correction-fix"[^>]*>a<\/mark>/);
+  assert.doesNotMatch(html, /<mark class="correction-fix"[^>]*>build<\/mark>/);
+});
+
+test("markCorrections attaches explanation tooltips to fixes", () => {
+  const html = coach.markCorrections(
+    "I want to make the website of my report.",
+    "I want to build a website for my report.",
+    [
+      {
+        before: "make the website of",
+        after: "build a website for",
+        note: 'Use "build a website for" when describing a website project.',
+      },
+    ],
+  );
+
+  assert.match(html, /data-tip="Use &quot;build a website for&quot;/);
+  assert.match(html, /aria-label="Use &quot;build a website for&quot;/);
+  assert.match(html, /class="correction-fix"/);
+});

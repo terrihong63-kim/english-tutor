@@ -111,12 +111,14 @@ const DailyEnglishCoach = (() => {
 
   function correctWriting(input) {
     const notes = [];
+    const changes = [];
     let corrected = normalizeWhitespace(input || "");
 
     if (!corrected) {
       return {
         text: "",
         notes: ["Write a report first, then run the correction step."],
+        changes: [],
       };
     }
 
@@ -128,10 +130,16 @@ const DailyEnglishCoach = (() => {
 
     correctionRules.forEach((rule) => {
       rule.pattern.lastIndex = 0;
-      if (rule.pattern.test(corrected)) {
-        notes.push(rule.note);
-        corrected = corrected.replace(rule.pattern, rule.replacement);
+      const match = rule.pattern.exec(corrected);
+      if (!match) {
+        return;
       }
+
+      const before = match[0];
+      const after = before.replace(rule.pattern, rule.replacement);
+      notes.push(rule.note);
+      changes.push({ before, after, note: rule.note });
+      corrected = corrected.replace(rule.pattern, rule.replacement);
     });
 
     const capitalized = capitalizeSentences(corrected);
@@ -142,7 +150,13 @@ const DailyEnglishCoach = (() => {
 
     const punctuated = ensureFinalPunctuation(corrected);
     if (punctuated !== corrected) {
-      notes.push("Added final punctuation.");
+      const note = "Added final punctuation.";
+      notes.push(note);
+      changes.push({
+        before: "",
+        after: punctuated.slice(corrected.length),
+        note,
+      });
       corrected = punctuated;
     }
 
@@ -151,6 +165,7 @@ const DailyEnglishCoach = (() => {
       notes: notes.length
         ? [...new Set(notes)]
         : ["No common issues found. Read once more for meaning and detail."],
+      changes,
     };
   }
 
@@ -386,6 +401,211 @@ const DailyEnglishCoach = (() => {
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;")
       .replace(/'/g, "&#39;");
+  }
+
+  function escapeAttr(value) {
+    return escapeHtml(String(value || "").replace(/\s+/g, " ").trim());
+  }
+
+  function tokenizeForDiff(text) {
+    return String(text || "").match(/\S+|\s+/g) || [];
+  }
+
+  function buildDiffOps(originalTokens, correctedTokens) {
+    const rows = originalTokens.length + 1;
+    const cols = correctedTokens.length + 1;
+    const table = Array.from({ length: rows }, () => new Array(cols).fill(0));
+
+    for (let i = 1; i < rows; i += 1) {
+      for (let j = 1; j < cols; j += 1) {
+        table[i][j] =
+          originalTokens[i - 1] === correctedTokens[j - 1]
+            ? table[i - 1][j - 1] + 1
+            : Math.max(table[i - 1][j], table[i][j - 1]);
+      }
+    }
+
+    const ops = [];
+    let i = originalTokens.length;
+    let j = correctedTokens.length;
+
+    while (i > 0 || j > 0) {
+      if (
+        i > 0 &&
+        j > 0 &&
+        originalTokens[i - 1] === correctedTokens[j - 1]
+      ) {
+        ops.push({ type: "equal", token: originalTokens[i - 1] });
+        i -= 1;
+        j -= 1;
+      } else if (j > 0 && (i === 0 || table[i][j - 1] >= table[i - 1][j])) {
+        ops.push({ type: "insert", token: correctedTokens[j - 1] });
+        j -= 1;
+      } else {
+        ops.push({ type: "delete", token: originalTokens[i - 1] });
+        i -= 1;
+      }
+    }
+
+    ops.reverse();
+    return ops;
+  }
+
+  function resolveChangeNote(removed, added, changes) {
+    const addedNorm = normalizeWhitespace(added).toLowerCase();
+    const removedNorm = normalizeWhitespace(removed).toLowerCase();
+    let bestNote = "";
+    let bestScore = Number.POSITIVE_INFINITY;
+
+    for (const change of changes || []) {
+      const note = String(change.note || "").trim();
+      if (!note) {
+        continue;
+      }
+
+      const after = normalizeWhitespace(change.after || "").toLowerCase();
+      const before = normalizeWhitespace(change.before || "").toLowerCase();
+      let matched = false;
+      let score = Number.POSITIVE_INFINITY;
+
+      if (after) {
+        if (after === addedNorm) {
+          matched = true;
+          score = 0;
+        } else if (addedNorm.includes(after) || after.includes(addedNorm)) {
+          matched = true;
+          score = Math.abs(after.length - addedNorm.length) + 1;
+        }
+      }
+
+      if (!matched && before && removedNorm) {
+        if (before === removedNorm) {
+          matched = true;
+          score = 0;
+        } else if (removedNorm.includes(before) || before.includes(removedNorm)) {
+          matched = true;
+          score = Math.abs(before.length - removedNorm.length) + 1;
+        }
+      }
+
+      if (matched && score < bestScore) {
+        bestScore = score;
+        bestNote = note;
+      }
+    }
+
+    if (bestNote) {
+      return bestNote;
+    }
+
+    const removedText = normalizeWhitespace(removed);
+    const addedText = normalizeWhitespace(added);
+
+    if (removedText && addedText) {
+      return `Changed “${removedText}” to “${addedText}”.`;
+    }
+
+    if (addedText) {
+      return `Added “${addedText}”.`;
+    }
+
+    return "Suggested correction.";
+  }
+
+  function markCorrections(original, corrected, changes = []) {
+    const text = corrected || "";
+    if (!text) {
+      return "";
+    }
+
+    if (!original || normalizeWhitespace(original) === normalizeWhitespace(text)) {
+      return escapeHtml(text);
+    }
+
+    const ops = buildDiffOps(tokenizeForDiff(original), tokenizeForDiff(text));
+    let html = "";
+    let index = 0;
+
+    while (index < ops.length) {
+      const op = ops[index];
+
+      if (op.type === "equal") {
+        html += escapeHtml(op.token);
+        index += 1;
+        continue;
+      }
+
+      let removed = "";
+      let added = "";
+      const addedTokens = [];
+
+      while (index < ops.length && ops[index].type !== "equal") {
+        if (ops[index].type === "delete") {
+          removed += ops[index].token;
+        } else {
+          added += ops[index].token;
+          addedTokens.push(ops[index].token);
+        }
+        index += 1;
+      }
+
+      if (!addedTokens.length) {
+        continue;
+      }
+
+      let start = 0;
+      let end = addedTokens.length;
+
+      while (start < end && !/\S/.test(addedTokens[start])) {
+        html += escapeHtml(addedTokens[start]);
+        start += 1;
+      }
+
+      while (end > start && !/\S/.test(addedTokens[end - 1])) {
+        end -= 1;
+      }
+
+      const coreTokens = addedTokens.slice(start, end);
+      const trailingTokens = addedTokens.slice(end);
+
+      if (!coreTokens.length) {
+        for (const token of trailingTokens) {
+          html += escapeHtml(token);
+        }
+        continue;
+      }
+
+      const content = coreTokens.map((token) => escapeHtml(token)).join("");
+      const coreAdded = coreTokens.join("");
+      const note = resolveChangeNote(removed, coreAdded, changes);
+      const tip = escapeAttr(note);
+      html += `<mark class="correction-fix" tabindex="0" data-tip="${tip}" aria-label="${tip}">${content}</mark>`;
+
+      for (const token of trailingTokens) {
+        html += escapeHtml(token);
+      }
+    }
+
+    return html;
+  }
+
+  function renderCorrectedDisplay(
+    original,
+    corrected,
+    displayElement,
+    hiddenTextarea,
+    changes = [],
+  ) {
+    const text = corrected || "";
+    hiddenTextarea.value = text;
+
+    if (!text) {
+      displayElement.innerHTML =
+        '<p class="elevated-placeholder">Corrected writing will appear here with fixes underlined.</p>';
+      return;
+    }
+
+    displayElement.innerHTML = markCorrections(original, text, changes);
   }
 
   function normalizeWord(value) {
@@ -790,6 +1010,7 @@ const DailyEnglishCoach = (() => {
     }
 
     const originalText = document.querySelector("#originalText");
+    const correctedDisplay = document.querySelector("#correctedDisplay");
     const correctedText = document.querySelector("#correctedText");
     const elevatedText = document.querySelector("#elevatedText");
     const rewriteText = document.querySelector("#rewriteText");
@@ -1138,9 +1359,11 @@ const DailyEnglishCoach = (() => {
 
     getAIEnabled();
 
+    renderCorrectedDisplay("", "", correctedDisplay, correctedText);
+
     document.querySelector("#sampleButton").addEventListener("click", () => {
       originalText.value = sampleText;
-      correctedText.value = "";
+      renderCorrectedDisplay("", "", correctedDisplay, correctedText);
       clearElevatedStudy(studyUi);
       rewriteText.value = "";
       rewriteCorrection.value = "";
@@ -1150,6 +1373,40 @@ const DailyEnglishCoach = (() => {
       setNotes(correctionNotes, ["Sample loaded. Now run the correction step."]);
     });
 
+    document.querySelector("#printStepOneButton").addEventListener("click", () => {
+      const original = originalText.value.trim();
+      if (!original) {
+        setNotes(correctionNotes, [
+          "Write your report first, then print section 1.",
+        ]);
+        originalText.focus();
+        return;
+      }
+
+      const printOriginal = document.querySelector("#printOriginalText");
+      if (printOriginal) {
+        printOriginal.textContent = originalText.value;
+      }
+
+      const printDate = document.querySelector("#printStepOneDate");
+      if (printDate) {
+        printDate.textContent = new Date().toLocaleString(undefined, {
+          dateStyle: "medium",
+          timeStyle: "short",
+        });
+      }
+
+      const cleanup = () => {
+        document.body.classList.remove("print-step-one");
+        window.removeEventListener("afterprint", cleanup);
+      };
+
+      document.body.classList.add("print-step-one");
+      window.addEventListener("afterprint", cleanup);
+      window.print();
+      setTimeout(cleanup, 1000);
+    });
+
     document.querySelector("#correctButton").addEventListener("click", async () => {
       const button = document.querySelector("#correctButton");
       setButtonLoading(button, true, "Correcting...");
@@ -1157,17 +1414,35 @@ const DailyEnglishCoach = (() => {
       try {
         if (await getAIEnabled()) {
           const result = await correctWritingWithAI(originalText.value);
-          correctedText.value = result.text || "";
+          renderCorrectedDisplay(
+            originalText.value,
+            result.text || "",
+            correctedDisplay,
+            correctedText,
+            result.changes || [],
+          );
           setNotes(correctionNotes, result.notes?.length ? result.notes : ["AI correction complete."]);
           return;
         }
 
         const result = correctWriting(originalText.value);
-        correctedText.value = result.text;
+        renderCorrectedDisplay(
+          originalText.value,
+          result.text,
+          correctedDisplay,
+          correctedText,
+          result.changes,
+        );
         setNotes(correctionNotes, result.notes);
       } catch (error) {
         const fallback = correctWriting(originalText.value);
-        correctedText.value = fallback.text;
+        renderCorrectedDisplay(
+          originalText.value,
+          fallback.text,
+          correctedDisplay,
+          correctedText,
+          fallback.changes,
+        );
         setNotes(correctionNotes, [
           `AI unavailable: ${error.message}. Used rule-based fallback.`,
           ...fallback.notes,
@@ -1185,7 +1460,13 @@ const DailyEnglishCoach = (() => {
       try {
         if (await getAIEnabled()) {
           const corrected = await correctWritingWithAI(source);
-          correctedText.value = corrected.text || source;
+          renderCorrectedDisplay(
+            source,
+            corrected.text || source,
+            correctedDisplay,
+            correctedText,
+            corrected.changes || [],
+          );
           setNotes(
             correctionNotes,
             corrected.notes?.length ? corrected.notes : ["AI correction complete."],
@@ -1198,7 +1479,13 @@ const DailyEnglishCoach = (() => {
         }
 
         const result = correctWriting(source);
-        correctedText.value = result.text;
+        renderCorrectedDisplay(
+          source,
+          result.text,
+          correctedDisplay,
+          correctedText,
+          result.changes,
+        );
         setNotes(correctionNotes, result.notes);
         await applyElevatedResult(
           {
@@ -1209,7 +1496,13 @@ const DailyEnglishCoach = (() => {
         );
       } catch (error) {
         const result = correctWriting(source);
-        correctedText.value = result.text;
+        renderCorrectedDisplay(
+          source,
+          result.text,
+          correctedDisplay,
+          correctedText,
+          result.changes,
+        );
         setNotes(correctionNotes, [
           `AI unavailable: ${error.message}. Used rule-based fallback.`,
           ...result.notes,
@@ -1280,6 +1573,7 @@ const DailyEnglishCoach = (() => {
     calculateSimilarity,
     correctWriting,
     makeHigherLevel,
+    markCorrections,
     sampleText,
     tokenize,
   };

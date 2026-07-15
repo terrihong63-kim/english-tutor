@@ -260,9 +260,70 @@ textarea {
   box-shadow: inset 0 1px 2px rgba(36, 48, 62, 0.04);
 }
 
-#correctedText {
+.corrected-display {
+  min-height: 11rem;
+  border: 1px solid var(--line);
+  border-radius: 1.25rem;
+  background: rgba(255, 253, 249, 0.95);
+  color: var(--ink);
   font-size: 0.98rem;
   line-height: 1.62;
+  padding: 0.95rem 1.05rem;
+  box-shadow: inset 0 1px 2px rgba(36, 48, 62, 0.04);
+  white-space: pre-wrap;
+  text-wrap: pretty;
+  overflow: visible;
+}
+
+.correction-fix {
+  position: relative;
+  margin: 0;
+  padding: 0.05em 0.12em;
+  border-radius: 0.2rem;
+  background: rgba(184, 122, 42, 0.18);
+  color: inherit;
+  cursor: help;
+  text-decoration: underline;
+  text-decoration-color: var(--gold);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.18em;
+}
+
+.correction-fix:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.correction-fix[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 0.45rem);
+  z-index: 8;
+  width: max-content;
+  max-width: min(18rem, 70vw);
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 0.7rem;
+  background: #1a2430;
+  color: #fffbf7;
+  font-size: 0.82rem;
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: left;
+  text-decoration: none;
+  white-space: normal;
+  box-shadow: var(--shadow-soft);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%) translateY(0.15rem);
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.correction-fix[data-tip]:hover::after,
+.correction-fix[data-tip]:focus-visible::after {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
 }
 
 .button-row {
@@ -589,8 +650,15 @@ html.accessibility-mode .elevated-display .vocab-word {
   border-radius: 0.15rem;
 }
 
-html.accessibility-mode #correctedText {
+html.accessibility-mode .corrected-display {
   font-size: 1.22rem;
+  line-height: 1.65;
+  border-width: 2px;
+}
+
+html.accessibility-mode .correction-fix {
+  background: rgba(154, 93, 0, 0.22);
+  text-decoration-thickness: 3px;
 }
 
 html.accessibility-mode .step-card {
@@ -629,6 +697,7 @@ html.accessibility-mode button:not(.vocab-word):not(.vocab-card-close):focus-vis
 html.accessibility-mode textarea:focus-visible,
 html.accessibility-mode a:focus-visible,
 html.accessibility-mode .elevated-display:focus-visible,
+html.accessibility-mode .corrected-display:focus-visible,
 html.accessibility-mode .vocab-word:focus-visible {
   outline: 4px solid #9a5d00;
   outline-offset: 2px;
@@ -661,5 +730,159 @@ html.accessibility-mode .vocab-word:focus-visible {
   .nav-actions {
     width: 100%;
     justify-content: space-between;
+  }
+}
+
+.print-only {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 0.75in;
+  }
+
+  html,
+  body {
+    background: #fff !important;
+    color: #111 !important;
+    font-size: 12pt;
+    line-height: 1.5;
+  }
+
+  body * {
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+
+  body.print-step-one .hero,
+  body.print-step-one .footer,
+  body.print-step-one .section-heading,
+  body.print-step-one .ai-status,
+  body.print-step-one .button-row,
+  body.print-step-one .step-card:not([aria-labelledby="step-one-title"]),
+  body.print-step-one .step-number,
+  body.print-step-one [aria-labelledby="step-one-title"] > .step-content > h3,
+  body.print-step-one [aria-labelledby="step-one-title"] > .step-content > p:first-of-type {
+    display: none !important;
+  }
+
+  body.print-step-one .practice {
+    padding: 0;
+    margin: 0;
+  }
+
+  body.print-step-one .print-only {
+    display: block;
+  }
+
+  body.print-step-one .print-step-one-header {
+    margin-bottom: 1.25rem;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid #ccc;
+  }
+
+  body.print-step-one .print-brand {
+    margin: 0 0 0.35rem;
+    color: #333;
+    font-size: 0.95rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+  }
+
+  body.print-step-one .print-step-one-header h1 {
+    margin: 0 0 0.35rem;
+    font-size: 1.5rem;
+    letter-spacing: -0.02em;
+  }
+
+  body.print-step-one .print-date {
+    margin: 0;
+    color: #555;
+    font-size: 0.9rem;
+  }
+
+  body.print-step-one .card,
+  body.print-step-one .step-card {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    padding: 0;
+    backdrop-filter: none;
+  }
+
+  body.print-step-one .step-card {
+    display: block;
+  }
+
+  body.print-step-one .step-content {
+    gap: 0.75rem;
+  }
+
+  body.print-step-one label {
+    display: block;
+    margin-top: 0.85rem;
+    font-size: 0.95rem;
+  }
+
+  body.print-step-one #originalText {
+    display: none !important;
+  }
+
+  body.print-step-one .print-text-block,
+  body.print-step-one .corrected-display {
+    break-inside: avoid;
+    border: 1px solid #bbb;
+    border-radius: 0;
+    background: #fff;
+    color: #111;
+    padding: 0.75rem;
+    font-size: 11pt;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body.print-step-one .corrected-display {
+    min-height: 0;
+  }
+
+  body.print-step-one .correction-fix {
+    background: rgba(184, 122, 42, 0.22);
+    text-decoration: underline;
+    text-decoration-color: #8a5a16;
+    text-decoration-thickness: 1.5pt;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body.print-step-one .correction-fix[data-tip]::after {
+    display: none !important;
+  }
+
+  body.print-step-one #correctionNotes {
+    margin-top: 0.5rem;
+    padding-left: 1.2rem;
+    color: #222;
+    font-size: 10.5pt;
+  }
+
+  body.print-step-one #correctionNotes:has(li)::before {
+    content: "Suggestions";
+    display: block;
+    margin: 0.75rem 0 0.4rem -1.2rem;
+    font-size: 0.95rem;
+    font-weight: 800;
+  }
+
+  body.print-step-one #correctionNotes:not(:has(li)) {
+    display: none;
+  }
+
+  body.print-step-one .elevated-placeholder {
+    color: #666;
+    font-style: italic;
   }
 }
